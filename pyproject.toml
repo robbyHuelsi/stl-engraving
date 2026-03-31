@@ -1,0 +1,41 @@
+[project]
+name = "stl-engraving"
+version = "1.0.0"
+description = "Batch engraving of names into 3D print STL files"
+requires-python = ">=3.14"
+dependencies = [
+    "numpy-stl>=3.0.0",
+]
+
+[dependency-groups]
+dev = [
+    "ruff>=0.11.0",
+    "mypy>=1.15.0",
+]
+
+[tool.ruff]
+target-version = "py314"
+line-length = 120
+src = ["src", "scripts"]
+
+[tool.ruff.lint]
+select = ["ALL"]
+ignore = [
+    "ANN",     # flake8-annotations - mypy handles type checking
+    "COM812",  # trailing comma - conflicts with ruff formatter
+    "ISC001",  # implicit string concat - conflicts with ruff formatter
+    "T20",     # flake8-print - print() is intentional (CLI tool)
+    "S603",    # subprocess untrusted input - all calls use internal config paths
+    "TC003",   # type-checking import - Path is used at runtime
+    "D203",    # incompatible with D211 (no-blank-line-before-class)
+    "D213",    # incompatible with D212 (multi-line-summary-first-line)
+]
+
+[tool.ruff.format]
+quote-style = "double"
+
+[tool.mypy]
+python_version = "3.14"
+warn_return_any = true
+warn_unused_configs = true
+ignore_missing_imports = true
