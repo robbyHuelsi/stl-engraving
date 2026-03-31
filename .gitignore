@@ -2,9 +2,9 @@
 # Edit at https://www.toptal.com/developers/gitignore?templates=macos,visualstudiocode,python
 
 # --- Project-specific ---
-output_stl/
 assets/
 data/
+output/
 
 ### macOS ###
 # General

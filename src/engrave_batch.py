@@ -11,12 +11,13 @@ Usage:
 
 import subprocess
 import sys
-from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 
 import numpy as np
+import pandas as pd
 from stl import mesh as stl_mesh
+from tqdm import tqdm
 
 from config import (
     CONVERT_SCRIPT,
@@ -25,6 +26,7 @@ from config import (
     FONT_SIZE_MAX,
     FONT_SIZE_MIN,
     FREECADCMD_BIN,
+    MANIFEST_FILENAME,
     MODEL_WIDTH_USAGE,
     NAMES_FILE,
     OPENSCAD_BIN,
@@ -32,6 +34,86 @@ from config import (
     SCAD_FILE,
     STL_FILE,
 )
+
+
+@dataclass
+class StlBounds:
+    """Bounding box info of an STL model."""
+
+    center_x: float
+    center_y: float
+    bottom_z: float
+    width_x: float
+    width_y: float
+
+
+@dataclass
+class EngraveParams:
+    """Parameters for a single engraving operation."""
+
+    center_x: float
+    center_y: float
+    bottom_z: float
+    font_size: float
+
+
+def main():
+    """Run the full batch engraving pipeline."""
+    # Step 1: Ensure STL exists
+    convert_step_to_stl()
+
+    # Step 2: Get model bounds
+    print(f"Reading STL bounds from: {STL_FILE}")
+    bounds = get_stl_bounds(STL_FILE)
+    print(f"  Center: ({bounds.center_x:.2f}, {bounds.center_y:.2f}), Bottom Z: {bounds.bottom_z:.2f}")
+    print(f"  Size: {bounds.width_x:.2f} x {bounds.width_y:.2f} mm")
+
+    # Step 3: Read names (unique, with counts, font sizes, STL filenames)
+    df = read_names(NAMES_FILE, bounds.width_x)
+    print(f"Found {len(df)} unique names to engrave.\n")
+
+    # Step 4: Create output directory
+    (OUTPUT_DIR / "stl").mkdir(exist_ok=True, parents=True)
+
+    # Step 5: Write print manifest
+    write_print_manifest(df)
+
+    # Step 6: Batch engrave (one STL per unique name)
+
+    progress = tqdm(df.iterrows(), total=len(df), unit="name")
+    for idx, row in progress:
+        output_path = OUTPUT_DIR / "stl" / row.file
+        progress.set_description(f"Engraving {row['name']}")
+
+        result = engrave_single(
+            row["name"],
+            output_path,
+            EngraveParams(
+                center_x=bounds.center_x,
+                center_y=bounds.center_y,
+                bottom_z=bounds.bottom_z,
+                font_size=row.font_size,
+            ),
+        )
+        if result.returncode != 0:
+            df.loc[idx, "status"] = "failed"
+            df.loc[idx, "error"] = result.stderr.strip()[:200]
+            print(f"  ERROR: {df.loc[idx, 'error']}")
+        elif not output_path.exists():
+            df.loc[idx, "status"] = "failed"
+            df.loc[idx, "error"] = "Output file not created"
+            print("  ERROR: Output file not created")
+        else:
+            df.loc[idx, "status"] = "ok"
+
+    # Summary
+    ok_count = (df["status"] == "ok").sum()
+    failed_df = df[df["status"] == "failed"]
+    print(f"Done. {ok_count}/{len(df)} files created in: {OUTPUT_DIR}")
+    if not failed_df.empty:
+        print(f"\nFailed ({len(failed_df)}):")
+        for _, row in failed_df.iterrows():
+            print(f"  - {row['name']}: {row['error']}")
 
 
 def convert_step_to_stl():
@@ -57,63 +139,49 @@ def convert_step_to_stl():
         sys.exit(f"STL file was not created: {STL_FILE}")
 
 
-def get_stl_bounds(stl_path: Path):
-    """Return bounding box info: (center_x, center_y, bottom_z, width_x, width_y)."""
+def get_stl_bounds(stl_path: Path) -> StlBounds:
+    """Return bounding box info of an STL model."""
     m = stl_mesh.Mesh.from_file(str(stl_path))
     min_x, max_x = float(np.min(m.x)), float(np.max(m.x))
     min_y, max_y = float(np.min(m.y)), float(np.max(m.y))
     min_z = float(np.min(m.z))
 
-    center_x = (min_x + max_x) / 2.0
-    center_y = (min_y + max_y) / 2.0
-    width_x = max_x - min_x
-    width_y = max_y - min_y
+    return StlBounds(
+        center_x=(min_x + max_x) / 2.0,
+        center_y=(min_y + max_y) / 2.0,
+        bottom_z=min_z,
+        width_x=max_x - min_x,
+        width_y=max_y - min_y,
+    )
 
-    return center_x, center_y, min_z, width_x, width_y
 
+def read_names(names_file: Path, model_width: float) -> pd.DataFrame:
+    """Read names, count duplicates, and compute font sizes and STL filenames.
 
-def read_names(names_file: Path) -> list[tuple[str, str]]:
-    """Read names and generate unique filenames for duplicates.
-
-    Returns list of (name, filename_stem) tuples.
-    Example: [("Johanna", "Johanna"), ("Johanna", "Johanna_2"), ("Johanna", "Johanna_3")]
+    Returns a DataFrame with columns [name, copies, font_size, file]
+    sorted alphabetically.
     """
-    with names_file.open(encoding="utf-8") as f:
-        names = [line.strip() for line in f if line.strip()]
-
-    # Count occurrences to detect duplicates
-    counts = Counter(names)
-    seen: dict[str, int] = {}
-    result = []
-
-    for name in names:
-        if counts[name] == 1:
-            result.append((name, name))
-        else:
-            seen[name] = seen.get(name, 0) + 1
-            suffix = "" if seen[name] == 1 else f"_{seen[name]}"
-            result.append((name, f"{name}{suffix}"))
-
-    return result
+    raw = pd.read_csv(names_file, header=None, names=["name"], dtype="string")
+    raw["name"] = raw["name"].str.strip()
+    raw = raw[raw["name"].astype(bool)]
+    df = raw.groupby("name", sort=True).size().reset_index(name="copies")
+    df = df.sort_values("name").reset_index(drop=True)
+    df["font_size"] = compute_font_sizes(df["name"], model_width)
+    df["file"] = df["name"].str.lower().str.replace(r"[\s-]+", "_", regex=True) + ".stl"
+    df["status"] = "pending"
+    df["error"] = ""
+    return df
 
 
-def compute_font_size(name: str, model_width: float) -> float:
-    """Compute font size so text fits within MODEL_WIDTH_USAGE of model width."""
-    # Approximate: each character is ~0.6 * font_size wide
+def compute_font_sizes(names: pd.Series, model_width: float) -> pd.Series:
+    """Compute font sizes for all names (vectorized).
+
+    Each character is approximated as ~0.6 * font_size wide.
+    """
     char_width_ratio = 0.6
     available_width = model_width * MODEL_WIDTH_USAGE
-    estimated_size = available_width / (len(name) * char_width_ratio)
-    return max(FONT_SIZE_MIN, min(FONT_SIZE_MAX, estimated_size))
-
-
-@dataclass
-class EngraveParams:
-    """Parameters for a single engraving operation."""
-
-    center_x: float
-    center_y: float
-    bottom_z: float
-    font_size: float
+    estimated = available_width / (names.str.len() * char_width_ratio)
+    return estimated.clip(lower=FONT_SIZE_MIN, upper=FONT_SIZE_MAX)
 
 
 def engrave_single(
@@ -147,56 +215,19 @@ def engrave_single(
     return subprocess.run(cmd, capture_output=True, text=True, check=False)
 
 
-def main():
-    """Run the full batch engraving pipeline."""
-    # Step 1: Ensure STL exists
-    convert_step_to_stl()
+def write_print_manifest(df: pd.DataFrame) -> None:
+    """Write a Markdown file listing each STL and how often to print it."""
+    manifest = df[["name", "file", "copies"]].copy()
+    manifest.index = range(1, len(manifest) + 1)
+    manifest.index.name = "#"
 
-    # Step 2: Get model bounds
-    print(f"Reading STL bounds from: {STL_FILE}")
-    center_x, center_y, bottom_z, width_x, width_y = get_stl_bounds(STL_FILE)
-    print(f"  Center: ({center_x:.2f}, {center_y:.2f}), Bottom Z: {bottom_z:.2f}")
-    print(f"  Size: {width_x:.2f} x {width_y:.2f} mm")
+    total = manifest["copies"].sum()
+    table = manifest.to_markdown()
+    content = f"# Print Manifest\n\n**Total prints: {total}** ({len(manifest)} unique STL files)\n\n{table}\n"
 
-    # Step 3: Read names
-    names = read_names(NAMES_FILE)
-    print(f"Found {len(names)} names to engrave.\n")
-
-    # Step 4: Create output directory
-    OUTPUT_DIR.mkdir(exist_ok=True)
-
-    # Step 5: Batch engrave
-    failed = []
-    for i, (name, filestem) in enumerate(names, 1):
-        output_path = OUTPUT_DIR / f"{filestem}.stl"
-        font_size = compute_font_size(name, width_x)
-
-        print(f"[{i:3d}/{len(names)}] {name} (font: {font_size:.1f}mm) -> {output_path.name}")
-
-        result = engrave_single(
-            name,
-            output_path,
-            EngraveParams(
-                center_x=center_x,
-                center_y=center_y,
-                bottom_z=bottom_z,
-                font_size=font_size,
-            ),
-        )
-        if result.returncode != 0:
-            print(f"  ERROR: {result.stderr.strip()[:200]}")
-            failed.append((name, result.stderr.strip()[:200]))
-        elif not output_path.exists():
-            print("  ERROR: Output file not created")
-            failed.append((name, "Output file not created"))
-
-    # Summary
-    print(f"\n{'=' * 50}")
-    print(f"Done. {len(names) - len(failed)}/{len(names)} files created in: {OUTPUT_DIR}")
-    if failed:
-        print(f"\nFailed ({len(failed)}):")
-        for name, err in failed:
-            print(f"  - {name}: {err}")
+    manifest_path = OUTPUT_DIR / MANIFEST_FILENAME
+    manifest_path.write_text(content, encoding="utf-8")
+    print(f"Print manifest written to: {manifest_path}")
 
 
 if __name__ == "__main__":

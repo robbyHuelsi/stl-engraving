@@ -23,30 +23,30 @@ import MeshPart  # noqa: E402
 import Part  # noqa: E402
 
 
-def get_project_root() -> Path:
-    """Return the project root directory (parent of scripts/)."""
-    return Path(__file__).resolve().parent.parent
-
-
-def convert(step_path: str, stl_path: str) -> None:
+def convert(step_path: Path, stl_path: Path) -> None:
     """Convert a STEP file to STL with fine tessellation."""
     print(f"Converting: {step_path} -> {stl_path}")
 
     shape = Part.Shape()
-    shape.read(step_path)
+    shape.read(step_path.as_posix())
 
     mesh = MeshPart.meshFromShape(shape, LinearDeflection=0.1, AngularDeflection=0.5)
-    mesh.write(stl_path)
+    mesh.write(stl_path.as_posix())
 
     print(f"Done. STL written to: {stl_path}")
 
 
 def main() -> None:
     """Run STEP to STL conversion for the default project model."""
-    project_root = get_project_root()
-    step_file = str(project_root / "assets" / "models" / "Box_5_loch.stp")
-    stl_file = str(project_root / "assets" / "models" / "Box_5_loch.stl")
-    convert(step_file, stl_file)
+    project_root = Path(__file__).resolve().parent.parent
+
+    for stp_path in (project_root / "assets/models").glob("*.stp"):
+        stl_path = stp_path.with_suffix(".stl")
+        if stl_path.exists():
+            print(f"STL already exists, deleting: {stl_path}")
+            stl_path.unlink()
+
+        convert(stp_path, stl_path)
 
 
 if __name__ == "__main__":

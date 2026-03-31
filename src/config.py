@@ -2,18 +2,19 @@
 
 from pathlib import Path
 
-# --- Paths ---
 PROJECT_ROOT = Path(__file__).parent.parent
-STEP_FILE = PROJECT_ROOT / "assets" / "models" / "Box_5_loch.stp"
-STL_FILE = PROJECT_ROOT / "assets" / "models" / "Box_5_loch.stl"
-NAMES_FILE = PROJECT_ROOT / "data" / "names.txt"
-FONT_FILE = PROJECT_ROOT / "assets" / "fonts" / "Antique-Olive-Std-Bold_3863.ttf"
+
+# --- Paths ---
+STEP_FILE = PROJECT_ROOT / "assets/models/Box_5_loch.stp"
+STL_FILE = PROJECT_ROOT / "assets/models/Box_5_loch.stl"
+NAMES_FILE = PROJECT_ROOT / "data/names.txt"
 FONT_NAME = "Antique Olive Std:style=Bold"  # fontconfig name for OpenSCAD
-SCAD_FILE = PROJECT_ROOT / "templates" / "engrave_name.scad"
-CONVERT_SCRIPT = PROJECT_ROOT / "scripts" / "convert_step_to_stl.py"
-OUTPUT_DIR = PROJECT_ROOT / "output_stl"
+OUTPUT_DIR = PROJECT_ROOT / "output"
+MANIFEST_FILENAME = "print_manifest.md"
 
 # --- Tool paths ---
+CONVERT_SCRIPT = PROJECT_ROOT / "scripts/convert_step_to_stl.py"
+SCAD_FILE = PROJECT_ROOT / "templates/engrave_name.scad"
 OPENSCAD_BIN = "openscad"
 FREECADCMD_BIN = "/Applications/FreeCAD.app/Contents/Resources/bin/freecadcmd"
 
